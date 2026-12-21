@@ -510,3 +510,43 @@ func patchSmartAdapt(cfg *config.RawConfig, _ string) error {
 
 	return nil
 }
+
+const (
+	smartAdBlockEnabled  = true
+	smartAdBlockProvider = "smart-adblock"
+	smartAdBlockURL      = "https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Clash.mrs"
+	smartAdBlockRule     = "RULE-SET,smart-adblock,REJECT-DROP"
+)
+
+// patchSmartAdBlock 自动注入免 Root 全机广告拦截（AWAvenue 秋风广告规则 .mrs + REJECT-DROP）。
+//
+// 放在 patchOverride / patchProviders 之前执行：
+//   - 用户若在覆写里自定义了同名 provider，覆写仍优先生效；
+//   - patchProviders 会自动把 path 解析到 profileDir/providers/rule/smart-adblock.mrs；
+//   - 规则前置在 cfg.Rule 最前，幂等不重复。
+func patchSmartAdBlock(cfg *config.RawConfig, _ string) error {
+	if !smartAdBlockEnabled || cfg == nil {
+		return nil
+	}
+	if cfg.RuleProvider == nil {
+		cfg.RuleProvider = make(map[string]map[string]any)
+	}
+	if _, exists := cfg.RuleProvider[smartAdBlockProvider]; !exists {
+		cfg.RuleProvider[smartAdBlockProvider] = map[string]any{
+			"type":     "http",
+			"behavior": "domain",
+			"format":   "mrs",
+			"url":      smartAdBlockURL,
+			"path":     "rule/smart-adblock.mrs",
+			"interval": 86400,
+		}
+	}
+	for _, r := range cfg.Rule {
+		if strings.EqualFold(strings.TrimSpace(r), smartAdBlockRule) {
+			return nil
+		}
+	}
+	cfg.Rule = append([]string{smartAdBlockRule}, cfg.Rule...)
+	log.Infoln("[SmartAdBlock] injected %s (%s)", smartAdBlockProvider, smartAdBlockRule)
+	return nil
+}
