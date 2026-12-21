@@ -128,6 +128,7 @@
     <string name="stopped">已停止</string>
     <string name="help">帮助</string>
     <string name="smart_status">Smart 运行状态</string>
+    <string name="adblock_title">广告拦截</string>
     <string name="tap_to_start">点此启动</string>
     <string name="update">更新</string>
     <string name="url">URL</string>

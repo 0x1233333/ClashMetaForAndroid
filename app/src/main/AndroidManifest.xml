@@ -188,6 +188,11 @@
             android:exported="false"
             android:label="@string/smart_status" />
         <activity
+            android:name=".AdBlockActivity"
+            android:configChanges="uiMode|orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:label="@string/adblock_title" />
+        <activity
             android:name=".FilesActivity"
             android:configChanges="uiMode"
             android:exported="false"

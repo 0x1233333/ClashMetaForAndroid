@@ -518,35 +518,104 @@ const (
 	smartAdBlockRule     = "RULE-SET,smart-adblock,REJECT-DROP"
 )
 
-// patchSmartAdBlock 自动注入免 Root 全机广告拦截（AWAvenue 秋风广告规则 .mrs + REJECT-DROP）。
-//
-// 放在 patchOverride / patchProviders 之前执行：
-//   - 用户若在覆写里自定义了同名 provider，覆写仍优先生效；
-//   - patchProviders 会自动把 path 解析到 profileDir/providers/rule/smart-adblock.mrs；
-//   - 规则前置在 cfg.Rule 最前，幂等不重复。
+type adBlockSource struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Format  string `json:"format"`
+	Enabled bool   `json:"enabled"`
+}
+
+type adBlockUserConfig struct {
+	Enabled  bool            `json:"enabled"`
+	Interval int             `json:"interval"`
+	Sources  []adBlockSource `json:"sources"`
+}
+
+func loadAdBlockUserConfig() adBlockUserConfig {
+	def := adBlockUserConfig{
+		Enabled:  smartAdBlockEnabled,
+		Interval: 86400,
+		Sources: []adBlockSource{
+			{
+				ID:      smartAdBlockProvider,
+				Name:    "AWAvenue 秋风广告规则",
+				URL:     smartAdBlockURL,
+				Format:  "mrs",
+				Enabled: true,
+			},
+		},
+	}
+	home := C.Path.HomeDir()
+	if home == "" {
+		return def
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "adblock_config.json"))
+	if err != nil {
+		return def
+	}
+	var uc adBlockUserConfig
+	if err := json.Unmarshal(raw, &uc); err != nil {
+		log.Warnln("[SmartAdBlock] parse adblock_config.json failed: %v", err)
+		return def
+	}
+	if len(uc.Sources) == 0 {
+		uc.Sources = def.Sources
+	}
+	return uc
+}
+
+// patchSmartAdBlock 自动注入免 Root 全机广告拦截（默认 AWAvenue .mrs，支持自定义公开规则与定时更新周期）。
 func patchSmartAdBlock(cfg *config.RawConfig, _ string) error {
-	if !smartAdBlockEnabled || cfg == nil {
+	if cfg == nil {
+		return nil
+	}
+	uc := loadAdBlockUserConfig()
+	if !uc.Enabled {
 		return nil
 	}
 	if cfg.RuleProvider == nil {
 		cfg.RuleProvider = make(map[string]map[string]any)
 	}
-	if _, exists := cfg.RuleProvider[smartAdBlockProvider]; !exists {
-		cfg.RuleProvider[smartAdBlockProvider] = map[string]any{
-			"type":     "http",
-			"behavior": "domain",
-			"format":   "mrs",
-			"url":      smartAdBlockURL,
-			"path":     "rule/smart-adblock.mrs",
-			"interval": 86400,
-		}
-	}
+	existing := make(map[string]bool, len(cfg.Rule))
 	for _, r := range cfg.Rule {
-		if strings.EqualFold(strings.TrimSpace(r), smartAdBlockRule) {
-			return nil
+		existing[strings.ToUpper(strings.TrimSpace(r))] = true
+	}
+	prepend := make([]string, 0, len(uc.Sources))
+	for _, src := range uc.Sources {
+		if !src.Enabled || strings.TrimSpace(src.ID) == "" || strings.TrimSpace(src.URL) == "" {
+			continue
+		}
+		fmtType := strings.ToLower(strings.TrimSpace(src.Format))
+		if fmtType == "" {
+			if strings.HasSuffix(strings.ToLower(src.URL), ".mrs") {
+				fmtType = "mrs"
+			} else {
+				fmtType = "yaml"
+			}
+		}
+		if _, ok := cfg.RuleProvider[src.ID]; !ok {
+			prov := map[string]any{
+				"type":     "http",
+				"behavior": "domain",
+				"format":   fmtType,
+				"url":      src.URL,
+				"path":     "rule/" + src.ID + "." + fmtType,
+			}
+			if uc.Interval > 0 {
+				prov["interval"] = uc.Interval
+			}
+			cfg.RuleProvider[src.ID] = prov
+		}
+		ruleLine := "RULE-SET," + src.ID + ",REJECT-DROP"
+		if !existing[strings.ToUpper(ruleLine)] {
+			prepend = append(prepend, ruleLine)
+			existing[strings.ToUpper(ruleLine)] = true
 		}
 	}
-	cfg.Rule = append([]string{smartAdBlockRule}, cfg.Rule...)
-	log.Infoln("[SmartAdBlock] injected %s (%s)", smartAdBlockProvider, smartAdBlockRule)
+	if len(prepend) > 0 {
+		cfg.Rule = append(prepend, cfg.Rule...)
+		log.Infoln("[SmartAdBlock] injected %d rule-set(s), interval=%ds", len(prepend), uc.Interval)
+	}
 	return nil
 }

@@ -73,6 +73,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                         MainDesign.Request.OpenSmartStatus ->
                             startActivity(SmartStatusActivity::class.intent)
+                        MainDesign.Request.OpenAdBlock ->
+                            startActivity(AdBlockActivity::class.intent)
                         MainDesign.Request.OpenSettings ->
                             startActivity(SettingsActivity::class.intent)
                         MainDesign.Request.OpenHelp ->
