@@ -50,6 +50,9 @@ class SmartHealthModule(
         private const val TEST_TIMEOUT_MS = 30_000
         private const val RELOAD_MIN_GAP_MS = 30 * 60 * 1000L
         private const val FAIL_STREAK_LIMIT = 3
+        // 切网（Wi-Fi ↔ 4G/5G）后阶梯触发 3 轮强制延迟检测（+3s / +12s / +30s），
+        // 防止刚切网瞬间信号/路由尚未就绪导致单次测速失真或全超时。
+        private val NETWORK_CHANGE_WAVE_GAPS_MS = longArrayOf(3_000L, 9_000L, 18_000L)
     }
 
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
@@ -95,15 +98,18 @@ class SmartHealthModule(
                 TunnelDiag.onHealthTick(service)
                 if (power.isInteractive) {
                     checkSmartGroups()
-                    waitEvents(currentIntervalMs())
+                    val byNetwork = waitEvents(currentIntervalMs())
+                    if (byNetwork) {
+                        runNetworkChangeWaves()
+                    }
                 } else {
                     // 熄屏:Doze 下测速结果不可靠且费电,只等亮屏/网络事件。
-                    // 但网络本身发生变化(切网、走出信号盲区)时必须补一次有界重测:
+                    // 但网络本身发生变化(切网、走出信号盲区)时必须补一次阶梯重测:
                     // 否则事件会被这里静默吞掉,一直要等用户点亮屏幕才恢复。
-                    networkEvents.tryReceive()
-                    waitEvents(SCREEN_OFF_INTERVAL_MS)
-                    if (networkEvents.tryReceive().isSuccess) {
-                        checkSmartGroups()
+                    drainNetworkEvents()
+                    val byNetwork = waitEvents(SCREEN_OFF_INTERVAL_MS)
+                    if (byNetwork || networkEvents.tryReceive().isSuccess) {
+                        runNetworkChangeWaves()
                     }
                 }
             }
@@ -159,17 +165,47 @@ class SmartHealthModule(
         }
     }
 
-    private suspend fun waitEvents(timeoutMs: Long) {
-        withTimeoutOrNull(timeoutMs) {
+    private fun drainNetworkEvents() {
+        while (networkEvents.tryReceive().isSuccess) {
+            // drain burst
+        }
+    }
+
+    private suspend fun runNetworkChangeWaves() {
+        drainNetworkEvents()
+        Log.i("SmartHealth: network changed, starting 3-wave staggered latency test (+3s/+12s/+30s)")
+        var waveIdx = 0
+        while (waveIdx < NETWORK_CHANGE_WAVE_GAPS_MS.size) {
+            val gap = NETWORK_CHANGE_WAVE_GAPS_MS[waveIdx]
+            val interrupted = withTimeoutOrNull(gap) {
+                networkEvents.receive()
+                true
+            }
+            if (interrupted == true) {
+                // 期间又发生切网：防抖重置，从第 1 轮重新开始
+                drainNetworkEvents()
+                waveIdx = 0
+                Log.i("SmartHealth: another network change during wave, restarting 3-wave test")
+                continue
+            }
+            waveIdx++
+            Log.i("SmartHealth: network-change wave $waveIdx/${NETWORK_CHANGE_WAVE_GAPS_MS.size}")
+            checkSmartGroups()
+        }
+    }
+
+    private suspend fun waitEvents(timeoutMs: Long): Boolean {
+        return withTimeoutOrNull(timeoutMs) {
             select {
-                networkEvents.onReceive { }
+                networkEvents.onReceive { true }
                 screenEvents.onReceive { intent ->
                     if (intent.action == Intent.ACTION_SCREEN_ON) {
                         delay(3000) // 亮屏后等无线网络就绪再测
                     }
+                    false
                 }
             }
-        }
+        } ?: false
     }
 
     private suspend fun checkSmartGroups() = withContext(Dispatchers.IO) {
