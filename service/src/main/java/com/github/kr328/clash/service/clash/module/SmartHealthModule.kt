@@ -38,11 +38,10 @@ class SmartHealthModule(
     companion object {
         private const val CONTROLLER = "http://127.0.0.1:9090"
 
-        // 一轮会把整组节点(常见 100+)全部重测一次,这在移动网络上会短暂占满带宽,
-        // 用户感受就是"用着用着网络卡一下"。内核自己已有基于真实流量的异常检测
-        // (checkNodesStable/checkBlockedNodes,5~10 分钟一轮)兜底,所以这里不必 3 分钟一次。
-        private const val INTERVAL_MS = 10 * 60 * 1000L
-        private const val METERED_INTERVAL_MS = 10 * 60 * 1000L
+        // 亮屏定时测速：Wi-Fi 每 3 分钟、移动数据每 5 分钟，及时发现网络未变但节点突然卡死的情况；
+        // 熄屏仍保持省电不盲测（仅切网时触发阶梯测速）。
+        private const val INTERVAL_MS = 3 * 60 * 1000L
+        private const val METERED_INTERVAL_MS = 5 * 60 * 1000L
         private const val SCREEN_OFF_INTERVAL_MS = 60_000L
         private const val INITIAL_DELAY_MS = 20_000L
         // 整组测速实测 ≈5.0s(100+ 节点),原来的 5000ms 几乎每轮都必然"超时",
